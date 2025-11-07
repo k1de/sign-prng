@@ -1,0 +1,44 @@
+{
+    "name": "sign-prng",
+    "version": "1.0.0",
+    "description": "Create random hex signatures and turn them into consistent, reproducible random number sequences. Same signature always produces the same numbers - perfect for deterministic testing and shareable random states",
+    "license": "ISC",
+    "author": "tish",
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/k1de/sign-prng.git"
+    },
+    "homepage": "https://github.com/k1de/sign-prng#readme",
+    "bugs": {
+        "url": "https://github.com/k1de/sign-prng/issues"
+    },
+    "type": "module",
+    "main": "dist/sign.js",
+    "types": "dist/sign.d.ts",
+    "files": [
+        "dist"
+    ],
+    "keywords": [
+        "signature",
+        "hex",
+        "hexadecimal",
+        "random",
+        "prng",
+        "deterministic",
+        "hash",
+        "seed",
+        "crypto",
+        "token"
+    ],
+    "scripts": {
+        "build": "npx tsc --build",
+        "test": "npm run build && node test/test.js",
+        "prepublishOnly": "npm run build"
+    },
+    "devDependencies": {
+        "typescript": "^5.8.3"
+    },
+    "engines": {
+        "node": ">=14.0.0"
+    }
+}
