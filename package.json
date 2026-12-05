@@ -1,6 +1,6 @@
 {
     "name": "sign-prng",
-    "version": "1.0.1",
+    "version": "2.0.0",
     "description": "Random hex signatures, reproducible random sequences seeded by them, and a uniform 32-bit hash (MurmurHash3) for selection by key",
     "license": "ISC",
     "author": "tish",
