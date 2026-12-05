@@ -4,69 +4,151 @@ const assert = (condition, message) => {
     if (!condition) throw new Error(`❌ ${message}`)
     console.log(`✓ ${message}`)
 }
+const same = (actual, expected, message) => assert(JSON.stringify(actual) === JSON.stringify(expected), message)
+const take = (fn, n) => Array.from({ length: n }, () => fn())
+
+// Signature used in README examples: snapshots below keep README honest
+const S = '3a56b77b838576747087ec8286086a83'
+
+// Seeded PRNG (mulberry32) for test inputs: reproducible and independent of the code under test
+const mulberry32 = (seed) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+}
+const rnd = mulberry32(42)
+const randInt = (n) => Math.floor(rnd() * n)
+const randHex = (n) => Array.from({ length: n }, () => randInt(16).toString(16)).join('')
+const randStr = (n) => String.fromCharCode(...Array.from({ length: n }, () => 32 + randInt(95)))
+
+// Chi-square over 64 buckets (values 0..63), df = 63, p = 0.001
+const CHI2_CRIT = 103.442
+const chi2 = (buckets) => {
+    const counts = new Array(64).fill(0)
+    for (const b of buckets) counts[b]++
+    const expected = buckets.length / 64
+    return counts.reduce((sum, o) => sum + (o - expected) ** 2 / expected, 0)
+}
+const uniform = (buckets, message) => {
+    const x = chi2(buckets)
+    assert(x < CHI2_CRIT, `${message} (χ²=${x.toFixed(1)})`)
+}
+const N = 64000
+const signatures = Array.from({ length: 50000 }, () => randHex(32))
 
 console.log('\n🧪 Testing sign module\n')
 
-// Test generate()
 console.log('generate():')
-const sig1 = sign.generate()
-const sig2 = sign.generate(32)
-assert(sig1.length === 32, 'Default generates 32 hex chars (16 bytes)')
-assert(sig2.length === 64, 'Custom length generates 64 hex chars (32 bytes)')
-assert(sig1 !== sig2, 'Each call generates unique signature')
-assert(/^[0-9a-f]+$/.test(sig1), 'Output is valid hexadecimal')
+assert(sign.generate().length === 32, 'Default generates 32 hex chars (16 bytes)')
+assert(sign.generate(32).length === 64, 'Custom length generates 64 hex chars (32 bytes)')
+assert(sign.generate(0) === '', 'Zero length gives empty string')
+assert(/^[0-9a-f]+$/.test(sign.generate()), 'Output is lowercase hexadecimal')
+assert(new Set(take(sign.generate, 1000)).size === 1000, 'Signatures are unique')
 
-// Test check()
 console.log('\ncheck():')
-const validSig = 'a1ace80f9fabed1bc4b2d28bd5081afc'
-assert(sign.check(validSig) === true, 'Valid signature passes')
-assert(sign.check('invalid') === false, 'Invalid signature fails')
-assert(sign.check('') === false, 'Empty string fails')
-assert(sign.check('gg12') === false, 'Non-hex chars fail')
+assert(sign.check(S) && sign.check('ABCDEF'), 'Hex strings pass (any case)')
+assert(['', 'invalid', 'gg12', '0x12', 'ab ', '12\n'].every((s) => !sign.check(s)), 'Empty, non-hex, prefixed, whitespace fail')
 
-// Test getMod()
+console.log('\nhash32():')
+const vectors = [['', 0], ['cat', 974185772], ['dog', 3925312010], ['Привет', 1490076180], ['🐱', 957775285]]
+assert(vectors.every(([s, h]) => sign.hash32(s) === h), 'Snapshot values are stable')
+const sets = {
+    // length >= 4 keeps inputs distinct: repeated short strings would land in the same bucket
+    'random strings': Array.from({ length: N }, () => sign.hash32(randStr(4 + randInt(21)))),
+    'suffix-only cat-0..cat-63999': Array.from({ length: N }, (_, i) => sign.hash32(`cat-${i}`)),
+}
+for (const [name, hashes] of Object.entries(sets)) {
+    assert(hashes.every((h) => Number.isInteger(h) && h >= 0 && h < 2 ** 32), `Unsigned 32-bit: ${name}`)
+    uniform(hashes.map((h) => h >>> 26), `Uniform high bits, ${name}`)
+    uniform(hashes.map((h) => h & 63), `Uniform low bits, ${name}`)
+}
+
+// Avalanche: changing one character flips each output bit with probability ~1/2
+const flips = new Array(32).fill(0)
+const T = 10000
+for (let t = 0; t < T; t++) {
+    const s = randStr(16)
+    const pos = randInt(16)
+    const c = 32 + ((s.charCodeAt(pos) - 32 + 1 + randInt(94)) % 95)
+    const diff = sign.hash32(s) ^ sign.hash32(s.slice(0, pos) + String.fromCharCode(c) + s.slice(pos + 1))
+    for (let b = 0; b < 32; b++) flips[b] += (diff >>> b) & 1
+}
+const rates = flips.map((f) => f / T)
+const [lo, hi] = [Math.min(...rates), Math.max(...rates)]
+assert(lo > 0.45 && hi < 0.55, `Avalanche: per-bit flip rate ${lo.toFixed(3)}..${hi.toFixed(3)}`)
+
+// Rendezvous: each option wins ~1/n of 50 000 signatures, within ±1 percentage point
+const pick = (key, options) => {
+    let best
+    let max = -1
+    for (const option of options) {
+        const w = sign.hash32(`${key}:${option}`)
+        if (w > max) [max, best] = [w, option]
+    }
+    return best
+}
+const pools = {
+    '5 options': ['cat', 'dog', 'fox', 'owl', 'bee'],
+    '14 options': ['cat', 'dog', 'fox', 'owl', 'bee', 'cow', 'pig', 'hen', 'eel', 'ant', 'bat', 'elk', 'yak', 'emu'],
+    'suffix-only cat1..cat5': ['cat1', 'cat2', 'cat3', 'cat4', 'cat5'],
+}
+for (const [name, options] of Object.entries(pools)) {
+    const wins = Object.fromEntries(options.map((o) => [o, 0]))
+    for (const s of signatures) wins[pick(s, options)]++
+    const dev = Math.max(...options.map((o) => Math.abs(wins[o] / signatures.length - 1 / options.length)))
+    assert(dev <= 0.01, `Rendezvous ${name} (max deviation ${(dev * 100).toFixed(2)}pp)`)
+}
+same([pick(S, ['cat', 'dog', 'fox']), pick(S, ['cat', 'dog', 'fox', 'owl'])], ['cat', 'cat'], 'README rendezvous example')
+
 console.log('\ngetMod():')
-const mod1 = sign.getMod(validSig, 100)
-const mod2 = sign.getMod(validSig, 100)
-assert(mod1 === mod2, 'Same inputs produce same result')
-assert(mod1 >= 0 && mod1 <= 100, 'Result is within range [0, max]')
-assert(Number.isInteger(mod1), 'Result is an integer')
+assert(sign.getMod(S, 100) === 42, 'README example returns 42')
+const mods = signatures.map((s) => sign.getMod(s, 63))
+assert(mods.every((m) => Number.isInteger(m) && m >= 0 && m <= 63), 'Integers within [0, max]')
+uniform(mods, 'Uniform across signatures')
+assert(signatures.every((s, i) => sign.getIntFn(s, 63)() === mods[i]), 'Equals the first value of getIntFn')
 
-// Test sha()
-console.log('\nsha():')
-const hash1 = sign.sha('test')
-const hash2 = sign.sha('test')
-const hash3 = sign.sha('different')
-assert(hash1 === hash2, 'Same input produces same hash')
-assert(hash1 !== hash3, 'Different inputs produce different hashes')
-assert(/^[0-9a-f]+$/.test(hash1), 'Hash is valid hexadecimal')
-
-// Test getIntFn()
-console.log('\ngetIntFn():')
-const intFn = sign.getIntFn(validSig, 100)
-const int1 = intFn()
-const int2 = intFn()
-assert(Number.isInteger(int1), 'Returns integer')
-assert(int1 >= 0 && int1 <= 100, 'Result is within range')
-assert(int1 !== int2, 'Consecutive calls return different values')
-
-// Test determinism
-const intFn2 = sign.getIntFn(validSig, 100)
-const int3 = intFn2()
-assert(int1 === int3, 'Same signature produces same sequence')
-
-// Test getMatRandomFn()
 console.log('\ngetMatRandomFn():')
-const randFn = sign.getMatRandomFn(validSig)
-const rand1 = randFn()
-const rand2 = randFn()
-assert(typeof rand1 === 'number', 'Returns number')
-assert(rand1 >= 0 && rand1 <= 1, 'Result is between 0 and 1')
-assert(rand1 !== rand2, 'Consecutive calls return different values')
+same(take(sign.getMatRandomFn(S), 2), [0.4226745970081538, 0.5883715345989913], 'README example values (deterministic)')
+assert(take(sign.getMatRandomFn(S), N).every((r) => r >= 0 && r < 1), 'Values within [0, 1)')
+// Pairs of consecutive draws (8 x 8 cells): catches sequential patterns a plain histogram misses
+const random = sign.getMatRandomFn(S)
+uniform(take(() => Math.floor(random() * 8) * 8 + Math.floor(random() * 8), N), 'Uniform consecutive pairs')
 
-// Test determinism
-const randFn2 = sign.getMatRandomFn(validSig)
-const rand3 = randFn2()
-assert(rand1 === rand3, 'Same signature produces same sequence')
+console.log('\ngetIntFn():')
+same(take(sign.getIntFn(S, 100), 3), [42, 59, 63], 'README example values (deterministic)')
+same(take(sign.getIntFn(S), 8), [0, 1, 1, 1, 1, 1, 0, 1], 'Default max = 1')
+same([take(sign.getIntFn(S, 100.9), 3), take(sign.getIntFn(S, '100'), 3)], [[42, 59, 63], [42, 59, 63]], 'Fractional or string max is floored')
+const rangeError = (fn) => {
+    try {
+        fn()
+    } catch (e) {
+        return e instanceof RangeError
+    }
+    return false
+}
+assert(
+    [-1, -0.5, 2 ** 32, Infinity, NaN, 'abc'].every((m) => rangeError(() => sign.getIntFn(S, m)) && rangeError(() => sign.getMod(S, m))),
+    'Invalid max throws RangeError in getIntFn and getMod'
+)
+assert(
+    sign.getMod(S, 0) === 0 && sign.getMod(S, -0) === 0 && sign.getMod(S, 2 ** 32 - 0.5) === sign.getMod(S, 2 ** 32 - 1),
+    'Boundary max -0, 0, 2^32 - 0.5 and 2^32 - 1 accepted'
+)
+const ints = take(sign.getIntFn(S, 100), 10000)
+assert(ints.every((n) => Number.isInteger(n) && n >= 0 && n <= 100), 'Integers within [0, max]')
+assert(Math.min(...ints) === 0 && Math.max(...ints) === 100, 'Both bounds are reachable')
+uniform(take(sign.getIntFn(S, 63), N), 'Uniform sequence')
+
+console.log('\ntoString() + eval:')
+const hash32Copy = (0, eval)(`(${sign.hash32})`)
+assert(vectors.every(([s, h]) => hash32Copy(s) === h), 'hash32 works standalone')
+const source = Object.entries(sign).map(([name, fn]) => `${name}: ${fn}`).join(',\n')
+const copy = new Function(`const sign = {${source}}\nreturn sign`)()
+same(
+    [copy.generate().length, copy.check(S), copy.getMod(S, 100), take(copy.getIntFn(S, 100), 3), copy.getMatRandomFn(S)()],
+    [32, true, 42, [42, 59, 63], 0.4226745970081538],
+    'All methods rebuilt from strings work without the module'
+)
 
 console.log('\n✅ All tests passed!\n')

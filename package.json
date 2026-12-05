@@ -1,7 +1,7 @@
 {
     "name": "sign-prng",
     "version": "1.0.1",
-    "description": "Create random hex signatures and turn them into consistent, reproducible random number sequences. Same signature always produces the same numbers - perfect for deterministic testing and shareable random states",
+    "description": "Random hex signatures, reproducible random sequences seeded by them, and a uniform 32-bit hash (MurmurHash3) for selection by key",
     "license": "ISC",
     "author": "tish",
     "repository": {
@@ -39,6 +39,6 @@
         "typescript": "^5.8.3"
     },
     "engines": {
-        "node": ">=14.0.0"
+        "node": ">=19.0.0"
     }
 }
