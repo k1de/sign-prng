@@ -13,6 +13,7 @@ npm install sign-prng
 | Method | Returns |
 | --- | --- |
 | `generate(bytesLength = 16)` | Cryptographically random hex signature (`crypto.getRandomValues`) |
+| `from(id)` | Signature of an identifier (string, number or bigint): the same `id` always gives the same hex signature, `hash32(String(id))` in hex |
 | `check(signature)` | `true` for a non-empty hex string (any case) |
 | `hash32(input)` | Uniform unsigned 32-bit hash: MurmurHash3 x86_32 over UTF-16 code units |
 | `getMod(signature, max)` | Deterministic integer from 0 to `max` (the first value of `getIntFn`) |
@@ -27,6 +28,7 @@ import sign from 'sign-prng'
 const signature = '3a56b77b838576747087ec8286086a83'
 
 sign.generate() // => random, e.g. "3a56b77b838576747087ec8286086a83"
+sign.from('user-1') // => "90d68650"
 sign.check(signature) // => true
 sign.hash32('cat') // => 974185772
 sign.getMod(signature, 100) // => 42

@@ -46,6 +46,12 @@ assert(sign.generate(0) === '', 'Zero length gives empty string')
 assert(/^[0-9a-f]+$/.test(sign.generate()), 'Output is lowercase hexadecimal')
 assert(new Set(take(sign.generate, 1000)).size === 1000, 'Signatures are unique')
 
+console.log('\nfrom():')
+assert(sign.from('user-1') === '90d68650', 'README example value (stable)')
+assert(sign.from(12345) === sign.from('12345') && sign.from(12345n) === sign.from('12345'), 'Number and bigint equal their string')
+assert(sign.from(12345) !== sign.from(54321), 'Different numbers give different signatures')
+assert(Array.from({ length: 10000 }, (_, i) => sign.from(`user-${i}`)).every(sign.check), 'Output is a valid signature')
+
 console.log('\ncheck():')
 assert(sign.check(S) && sign.check('ABCDEF'), 'Hex strings pass (any case)')
 assert(['', 'invalid', 'gg12', '0x12', 'ab ', '12\n'].every((s) => !sign.check(s)), 'Empty, non-hex, prefixed, whitespace fail')
@@ -146,8 +152,8 @@ assert(vectors.every(([s, h]) => hash32Copy(s) === h), 'hash32 works standalone'
 const source = Object.entries(sign).map(([name, fn]) => `${name}: ${fn}`).join(',\n')
 const copy = new Function(`const sign = {${source}}\nreturn sign`)()
 same(
-    [copy.generate().length, copy.check(S), copy.getMod(S, 100), take(copy.getIntFn(S, 100), 3), copy.getMatRandomFn(S)()],
-    [32, true, 42, [42, 59, 63], 0.4226745970081538],
+    [copy.generate().length, copy.from('user-1'), copy.check(S), copy.getMod(S, 100), take(copy.getIntFn(S, 100), 3), copy.getMatRandomFn(S)()],
+    [32, '90d68650', true, 42, [42, 59, 63], 0.4226745970081538],
     'All methods rebuilt from strings work without the module'
 )
 

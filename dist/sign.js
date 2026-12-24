@@ -9,6 +9,12 @@ const sign = {
         return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
     },
     /**
+     * Derives a signature from an identifier: the same identifier always gives the same signature.
+     * @param id - Identifier (user name, account id); numbers are converted to strings.
+     * @returns hash32 of the identifier as a hexadecimal string.
+     */
+    from: (id) => sign.hash32(String(id)).toString(16),
+    /**
      * Checks if the given string is a valid hexadecimal signature.
      * @param signature - Signature to validate.
      * @returns true if the signature is a non-empty hexadecimal string, otherwise false.
